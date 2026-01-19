@@ -17,6 +17,7 @@ import json
 import time
 import random
 import numpy as np
+from pathlib import Path
 from difflib import SequenceMatcher
 from tqdm import tqdm
 import asyncio
@@ -24,10 +25,10 @@ import aiohttp
 
 
 # Path configuration
-# ROOT_PATH: Path to the project root directory (one level up from this file)
-ROOT_PATH = os.path.join('..')
+# ROOT_PATH: Path to the project root directory (resolved relative to this file, not CWD)
+ROOT_PATH = Path(__file__).resolve().parent.parent
 # DATA_PATH: Path to the data directory containing datasets
-DATA_PATH = os.path.join(ROOT_PATH, 'data')
+DATA_PATH = ROOT_PATH / 'data'
 
 # Mapping from internal LLM file names to actual API model names
 # Keys: Internal identifiers used in file names and function calls
@@ -146,29 +147,27 @@ async def generate_responses(
     # ========================================================================
     # Construct paths based on dataset name
     if dataset_name == 'EEDI':
-        specific_data_path = os.path.join(DATA_PATH, dataset_name)
-        dataset_path = os.path.join(specific_data_path, 'eedi_data.json')
+        specific_data_path = DATA_PATH / dataset_name
+        dataset_path = specific_data_path / 'eedi_data.json'
     elif dataset_name == 'OpinionQA':
-        specific_data_path = os.path.join(DATA_PATH, dataset_name)
-        dataset_path = os.path.join(specific_data_path, 'opinionqa_data.json')
+        specific_data_path = DATA_PATH / dataset_name
+        dataset_path = specific_data_path / 'opinionqa_data.json'
     
     # Set up output directory structure:
     # data/{dataset_name}/{folder_name}/raw/   - for raw LLM responses
     # data/{dataset_name}/{folder_name}/clean/ - for processed/cleaned responses
-    folder_for_raw_and_clean_results_path = os.path.join(specific_data_path, folder_name)
-    raw_path = os.path.join(folder_for_raw_and_clean_results_path, 'raw')
-    clean_path = os.path.join(folder_for_raw_and_clean_results_path, 'clean')
+    folder_for_raw_and_clean_results_path = specific_data_path / folder_name
+    raw_path = folder_for_raw_and_clean_results_path / 'raw'
+    clean_path = folder_for_raw_and_clean_results_path / 'clean'
     
     # Create directories if they don't exist
-    if not os.path.exists(raw_path):
-        os.makedirs(raw_path)
-    if not os.path.exists(clean_path):
-        os.makedirs(clean_path)
+    raw_path.mkdir(parents=True, exist_ok=True)
+    clean_path.mkdir(parents=True, exist_ok=True)
     
     # Full paths to output files
-    raw_file_path = os.path.join(raw_path, f'{llm}.json')
-    clean_file_path = os.path.join(clean_path, f'{llm}.json')
-    random_file_path = os.path.join(clean_path, 'random.json')
+    raw_file_path = raw_path / f'{llm}.json'
+    clean_file_path = clean_path / f'{llm}.json'
+    random_file_path = clean_path / 'random.json'
 
     print(f'Raw results will be saved to {raw_file_path}')
     print(f'Clean results will be saved to {clean_file_path}')
@@ -194,7 +193,7 @@ async def generate_responses(
     # Check if raw results already exist - allows resuming interrupted runs
     # Structure: {question_key (str): [list of response strings]}
     synthetic_answers_raw = {}  # key: question id (str), value: list of synthetic answers (list of strings)
-    if os.path.exists(raw_file_path):
+    if raw_file_path.exists():
         with open(raw_file_path, 'r') as f:
             synthetic_answers_raw = json.load(f)
         print(f'Found and loaded existing results at {raw_file_path}.')
@@ -548,7 +547,7 @@ async def generate_responses(
     print(f'Post-processing raw responses into clean responses compatible with {dataset_name}...')
     
     # Check if clean results already exist (will be overwritten)
-    if os.path.exists(clean_file_path):
+    if clean_file_path.exists():
         print(f'Clean results already exist at {clean_file_path}. Proceeding to overwrite.')
     else:
         print(f'Clean results do not exist. Starting from scratch.')

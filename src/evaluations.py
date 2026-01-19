@@ -19,9 +19,14 @@ import copy
 import json
 import pandas as pd
 import numpy as np
+from pathlib import Path
 from tqdm import tqdm
 from scipy.stats import norm
 import matplotlib.pyplot as plt
+
+# Path configuration - resolved relative to this file, not CWD
+ROOT_PATH = Path(__file__).resolve().parent.parent
+DATA_PATH = ROOT_PATH / 'data'
 
 # ========================================================================
 # VISUALIZATION CONSTANTS
@@ -1154,10 +1159,9 @@ def plot_reports(
         plt.yticks(fontsize=12)
         plt.tight_layout()
         
-        save_dir = os.path.join('..', 'data', save_info['dataset_name'], save_info['save_folder_name'], type)
-        if not os.path.exists(save_dir):
-            os.makedirs(save_dir)
-        plt.savefig(os.path.join(save_dir, f'{type}_kappa.pdf'), bbox_inches='tight')
+        save_dir = DATA_PATH / save_info['dataset_name'] / save_info['save_folder_name'] / type
+        save_dir.mkdir(parents=True, exist_ok=True)
+        plt.savefig(save_dir / f'{type}_kappa.pdf', bbox_inches='tight')
         plt.show()
 
     # ========================================================================
@@ -1218,11 +1222,10 @@ def plot_reports(
         plt.grid(axis='x', alpha=0.3, linestyle=':', zorder=0)
     
     # Save plot
-    save_dir = os.path.join('..', 'data', save_info['dataset_name'], save_info['save_folder_name'], type)
-    if not os.path.exists(save_dir):
-        os.makedirs(save_dir)
+    save_dir = DATA_PATH / save_info['dataset_name'] / save_info['save_folder_name'] / type
+    save_dir.mkdir(parents=True, exist_ok=True)
     metric_name_map = {'test_miscov_rate': 'miscoverage', 'kappa_hat': 'kappa_all', 'synth_CI_width': 'halfwidth'}
-    plt.savefig(os.path.join(save_dir, f'{type}_{metric_name_map[metric]}.pdf'), bbox_inches='tight')
+    plt.savefig(save_dir / f'{type}_{metric_name_map[metric]}.pdf', bbox_inches='tight')
     plt.show()
 
 def table_reports(
@@ -1327,11 +1330,10 @@ def table_reports(
         table.loc[key] = to_record
     
     # Save table
-    save_dir = os.path.join('..', 'data', save_info['dataset_name'], save_info['save_folder_name'], type)
-    if not os.path.exists(save_dir):
-        os.makedirs(save_dir)
+    save_dir = DATA_PATH / save_info['dataset_name'] / save_info['save_folder_name'] / type
+    save_dir.mkdir(parents=True, exist_ok=True)
     metric_name_map = {'test_miscov_rate': 'miscoverage', 'kappa_hat': 'kappa_all', 'synth_CI_width': 'halfwidth'}
-    table.to_csv(os.path.join(save_dir, f'{type}_{metric_name_map[metric]}.csv'))
+    table.to_csv(save_dir / f'{type}_{metric_name_map[metric]}.csv')
 
     # print table
     print(table.to_string())
@@ -1463,9 +1465,9 @@ def evaluations(
     else:
         raise ValueError(f'Invalid dataset name: {dataset_name}')
     
-    data_path = os.path.join('..', 'data', dataset_name, data_file)
+    data_path = DATA_PATH / dataset_name / data_file
     # Load data - survey data is stored as list of records (from to_dict(orient='records'))
-    if not os.path.exists(data_path):
+    if not data_path.exists():
         raise FileNotFoundError(f"Data file not found: {data_path}")
     with open(data_path, 'r') as f:
         data = json.load(f)
@@ -1494,8 +1496,8 @@ def evaluations(
     # ========================================================================
     synthetic_answers_all = {}
     for model in models:
-        synthetic_answer_path = os.path.join('..', 'data', dataset_name, synthetic_answer_folder_name, 'clean', f'{model}.json')
-        if not os.path.exists(synthetic_answer_path):
+        synthetic_answer_path = DATA_PATH / dataset_name / synthetic_answer_folder_name / 'clean' / f'{model}.json'
+        if not synthetic_answer_path.exists():
             raise FileNotFoundError(f"Synthetic answers file not found for model '{model}': {synthetic_answer_path}")
         with open(synthetic_answer_path, 'r') as f:
             synthetic_answers_all[model] = json.load(f)
@@ -1545,18 +1547,18 @@ def evaluations(
     # SAVE RESULTS TO JSON FILES
     # ========================================================================
     # Create directory if it doesn't exist
-    save_dir = os.path.join('..', 'data', dataset_name, evaluation_results_folder_name)
-    os.makedirs(save_dir, exist_ok=True)
+    save_dir = DATA_PATH / dataset_name / evaluation_results_folder_name
+    save_dir.mkdir(parents=True, exist_ok=True)
 
     for method_type in types:
         reports_all = reports_all_by_type.get(method_type, {})
         sharpness_all = sharpness_by_type.get(method_type, {})
-        type_dir = os.path.join(save_dir, method_type)
-        os.makedirs(type_dir, exist_ok=True)
-        with open(os.path.join(type_dir, 'reports_all.json'), 'w') as f:
+        type_dir = save_dir / method_type
+        type_dir.mkdir(parents=True, exist_ok=True)
+        with open(type_dir / 'reports_all.json', 'w') as f:
             json.dump(reports_all, f)
 
-        with open(os.path.join(type_dir, 'sharpness_analysis_all.json'), 'w') as f:
+        with open(type_dir / 'sharpness_analysis_all.json', 'w') as f:
             json.dump(sharpness_all, f)
 
     print('Models evaluated and results saved.\n')
@@ -1647,8 +1649,8 @@ def plot_from_saved_evaluations(
     # GENERATE VISUALIZATIONS FOR 'GENERAL' COVERAGE TYPE
     # ========================================================================
     for method_type in types:
-        reports_path = os.path.join('..', 'data', dataset_name, evaluation_results_folder_name, method_type, 'reports_all.json')
-        if not os.path.exists(reports_path):
+        reports_path = DATA_PATH / dataset_name / evaluation_results_folder_name / method_type / 'reports_all.json'
+        if not reports_path.exists():
             raise FileNotFoundError(f"Reports file not found for type '{method_type}': {reports_path}. Please run evaluations() for this type first.")
         with open(reports_path, 'r') as f:
             reports_all = json.load(f)
@@ -1696,15 +1698,15 @@ def sharpness_analysis(dataset_name: str = 'EEDI',
     """
 
     coverage_type = type
-    type_dir = os.path.join('..', 'data', dataset_name, evaluation_results_folder_name, coverage_type)
-    for_sharpness_analysis_path = os.path.join(type_dir, 'sharpness_analysis_all.json')
-    if not os.path.exists(for_sharpness_analysis_path):
+    type_dir = DATA_PATH / dataset_name / evaluation_results_folder_name / coverage_type
+    for_sharpness_analysis_path = type_dir / 'sharpness_analysis_all.json'
+    if not for_sharpness_analysis_path.exists():
         raise FileNotFoundError(f"For sharpness analysis file not found: {for_sharpness_analysis_path}. Please run evaluations() for type '{coverage_type}' first.")
     with open(for_sharpness_analysis_path, 'r') as f:
         for_sharpness_analysis = json.load(f)
 
-    reports_all_path = os.path.join(type_dir, 'reports_all.json')
-    if not os.path.exists(reports_all_path):
+    reports_all_path = type_dir / 'reports_all.json'
+    if not reports_all_path.exists():
         raise FileNotFoundError(f"Reports all file not found: {reports_all_path}. Please run evaluations() first.")
     with open(reports_all_path, 'r') as f:
         reports_all = json.load(f)
@@ -1744,7 +1746,7 @@ def sharpness_analysis(dataset_name: str = 'EEDI',
             rel_error_by_model[model_key][alpha].extend(rel_errors)
 
     # Save table
-    os.makedirs(type_dir, exist_ok=True)
+    type_dir.mkdir(parents=True, exist_ok=True)
     # Replace table entries with percentile tuples
     for model_key in keys:
         for alpha in alphas:
@@ -1752,7 +1754,7 @@ def sharpness_analysis(dataset_name: str = 'EEDI',
             p95 = np.percentile(rel_errors, 95)
             table.loc[model_key, alpha] = f"{np.round(p95, 2)}"
             print(f'{model_key} {alpha} {p95}')
-    table.to_csv(os.path.join(type_dir, f'{coverage_type}_sharpness_analysis_table.csv'))
+    table.to_csv(type_dir / f'{coverage_type}_sharpness_analysis_table.csv')
 
     # Plot histograms of relative error for the requested model
     if histogram_model is not None:
@@ -1768,6 +1770,6 @@ def sharpness_analysis(dataset_name: str = 'EEDI',
             tick_positions = np.arange(0, max_error + 0.1, 0.1)
             plt.xticks(tick_positions)
             plt.tight_layout()
-            hist_path = os.path.join(type_dir, f'{coverage_type}_sharpness_histogram_{histogram_model}.pdf')
+            hist_path = type_dir / f'{coverage_type}_sharpness_histogram_{histogram_model}.pdf'
             plt.savefig(hist_path, bbox_inches='tight')
             plt.close()

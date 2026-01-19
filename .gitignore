@@ -6,3 +6,12 @@ data/
 **/.DS_Store
 
 src/__pycache__/
+
+# Environment files (contain secrets)
+.env
+.env.local
+*.env
+
+# Output
+output/
+*.log
