@@ -19,15 +19,11 @@ cd uq-llm-survey-simulation
 
 ### 2. Extract Data Folder
 
-The data folder is provided as a zip file ([data.zip](data.zip)). After cloning the repository, extract the data folder and place it in the project root directory. The `data/` folder should be located at the root of the project (same level as `src/` and `notebooks/` directories). More information on the data can be found in `data/data_info.md`.
+The data folder is provided as a zip file ([data.zip](data.zip)). After cloning the repository, extract the data folder `data/` and place it at the root of the project (same level as `src/` and `notebooks/` directories). More information on the data can be found in `data/data_info.md`.
 
 ### 3. Environment Setup
 
-This project supports two methods for dependency management:
-
-#### Option A: Using `uv` (Recommended)
-
-Install `uv` following the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/). Then, install the dependencies:
+This project uses `uv` for dependency management. Install `uv` following the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/). Then, install the dependencies:
 
 ```bash
 # Install dependencies using uv
@@ -41,23 +37,6 @@ This will create a virtual environment and install all required packages specifi
 source .venv/bin/activate  # On macOS/Linux
 # or
 .venv\Scripts\activate  # On Windows
-```
-
-#### Option B: Using `pip` (Classic Method)
-
-Alternatively, you can use `pip` with the provided `requirements.txt` file:
-
-```bash
-# Create a virtual environment (if not already created)
-python -m venv .venv
-
-# Activate the virtual environment
-source .venv/bin/activate  # On macOS/Linux
-# or
-.venv\Scripts\activate  # On Windows
-
-# Install dependencies
-pip install -r requirements.txt
 ```
 
 #### Set Up Jupyter Kernel (Optional)
@@ -79,15 +58,19 @@ uq-llm-survey-simulation/
 │   └── data_info.md        # More information on data
 ├── src/                    # Python source code
 │   ├── simulations.py      # Synthetic response generation
-│   └── evaluations.py      # Evaluation and analysis
+│   ├── evaluations.py      # Evaluation and analysis
+│   ├── multidim_evaluations.py  # Three-dimensional confidence sets for OpinionQA
+│   └── ordering_sensitivity.py  # Sensitivity to the ordering of synthetic answers
 ├── notebooks/              # Jupyter notebooks
 │   ├── simulations.ipynb   # Example usage of simulations.py
-│   └── evaluations.ipynb   # Example usage of evaluations.py
+│   ├── evaluations.ipynb   # Example usage of evaluations.py
+│   ├── ablation.ipynb      # Ablation study for the dilation factor C
+│   ├── multidim.ipynb      # Multi-dimensional experiment
+│   └── ordering.ipynb      # Ordering sensitivity experiment
 ├── .gitignore              # Git ignore file
 ├── .python-version         # Python version
 ├── LICENSE                 # License
 ├── pyproject.toml          # Project dependencies (for uv)
-├── requirements.txt        # Project dependencies (for pip)
 ├── README.md               # This file
 └── uv.lock                 # uv lock file
 ```
@@ -129,7 +112,7 @@ await generate_responses(
 )
 ```
 
-**Supported Models**:
+**Supported Models** (subject to provider's API availability):
 - OpenAI: `gpt-3.5-turbo`, `gpt-4o-mini`, `gpt-4o`, `gpt-5-mini`
 - Anthropic: `claude-3.5-haiku`
 - TogetherAI: `deepseek-v3`, `llama-3.3-70B-instruct-turbo`, `mistral-7B-instruct-v0.3`
@@ -166,6 +149,7 @@ This module provides functionality to:
 - Two coverage test types: 'general' (confidence set inclusion) and 'simple' (empirical mean inclusion)
 - Train-test split evaluation with multiple random seeds
 - Comprehensive reporting with plots and tables
+- Warnings when the selected sample size `k_hat` reaches the simulation budget `k_max`
 
 **Usage Example**:
 ```python
@@ -179,7 +163,7 @@ evaluations(
     evaluation_results_folder_name='evaluation_results',  # Name of folder to save evaluation results
     alphas=[0.05, 0.10, 0.15, 0.20],                      # List of significance levels to evaluate
     gamma=0.5,                                            # Coverage probability for real CI
-    k_max=200,                                            # Maximum number of synthetic answers to evaluate (200 for OpinionQA, 60 for EEDI)
+    k_max=200,                                            # Maximum number of synthetic answers to evaluate (200 for OpinionQA, 100 for EEDI)
     C=3,                                                  # Scaling constant for synthetic CI
     train_proportion=0.6,                                 # Proportion of questions to use for training
     k_min=2,                                              # Minimum k value required for valid synthetic CI (must be at least 2)
@@ -215,11 +199,44 @@ sharpness_analysis(
   - `data/{dataset_name}/{evaluation_results_folder_name}/simple/sharpness_analysis_all.json`
 - Plots (PDF): `data/{dataset_name}/{evaluation_results_folder_name}/{type}/{metric}.pdf`
   - Where `{type}` is either 'general' or 'simple'
-  - Where `{metric}` is 'kappa_hat', 'test_miscov_rate', or 'synth_CI_width' (synthetic CI half-width)
+  - Where `{metric}` is 'kappa_hat', 'test_miscov_rate', or 'synth_CI_width' (width of the synthetic CI after clipping to the parameter space)
 - Tables (CSV): `data/{dataset_name}/{evaluation_results_folder_name}/{type}/{metric}.csv`
   - Same structure as plots
 - Sharpness analysis table (CSV): `data/{dataset_name}/{evaluation_results_folder_name}/{type}/sharpness_analysis_table.csv`
 - Sharpness analysis histogram (PDF): `data/{dataset_name}/{evaluation_results_folder_name}/{type}/sharpness_histogram_{model}.pdf` (if `histogram_model` is provided)
+
+### `src/multidim_evaluations.py`
+
+**Purpose**: Apply the general method to a three-dimensional parameter on the OpinionQA dataset.
+
+**Main Function**: `multidim_evaluations()`
+
+The five answer options are collapsed into three categories by the sign of their sentiment scores (negative, refused, positive; the score 0 is the "Refused" option in all questions). The parameter of a question is the vector of category proportions. The module uses:
+- Synthetic confidence sets: dilated KL sets `{u : KL(p_hat_k || u) <= C (d - 1) log(2 (d - 1) / alpha) / k}` from the first `k` synthetic answers
+- Real confidence sets: likelihood-ratio sets `{u : KL(p_hat || u) <= chi2_{d-1}(gamma) / (2 n)}`, with asymptotic coverage `gamma` by Wilks' theorem (checked by a parametric bootstrap)
+- Set-containment test: the maximum of the synthetic KL divergence over the boundary of the real set, with the boundary computed by bisection along rays
+- Set size: the largest coordinate range of the synthetic set, computed exactly
+
+Results are saved in the same format as `evaluations()`, so `plot_from_saved_evaluations()` (with `types=['general']`) and `sharpness_analysis()` can be used to plot them. In the width plot, the width is the set size.
+
+**Output**: `data/OpinionQA/evaluation_results_multidim/`
+- `real_set_coverage.json`: Bootstrap coverage of the real confidence sets
+- `general/reports_all.json` and `general/sharpness_analysis_all.json`: Evaluation reports
+
+### `src/ordering_sensitivity.py`
+
+**Purpose**: Examine the sensitivity of the simple method to the order of the synthetic answers.
+
+**Main Functions**:
+- `ordering_sensitivity()`: Run the simple method (Bernstein synthetic CIs) for one model on OpinionQA, for the original ordering and for random permutations of the synthetic answers within each question. All orderings use the same train-test splits as `multiple_split_run()`.
+- `plot_ordering_sensitivity()`: Box plots over permutations of the split-averaged test miscoverage rate (scaled by 2), test CI width and `k_hat / C`, with the original ordering marked
+
+The computation is vectorized over questions and `k`, and reproduces `multiple_split_run()` exactly for the original ordering.
+
+**Output**: `data/OpinionQA/evaluation_results_ordering/`
+- `ordering_sensitivity_{model}.json`: Metrics for the original ordering and each permutation
+- `ordering_summary_{model}.csv`: Summary statistics over permutations
+- `ordering_{miscoverage,width,kappa}_{model}.pdf`: Box plots
 
 ## Jupyter Notebooks
 
@@ -258,6 +275,32 @@ sharpness_analysis(
 4. View results and plots
 
 **Note**: This notebook does not require an API key. It only needs synthetic answer files that have already been generated (see `simulations.ipynb`).
+
+### `notebooks/ablation.ipynb`
+
+**Purpose**: Examine the sensitivity of the estimated hidden population size `k_hat / C` to the dilation factor `C`.
+
+**Contents**:
+- Runs `multiple_split_run()` on the OpinionQA dataset for `C` = 2, 3, ..., 8 and both coverage types ('simple' and 'general')
+- Plots `k_hat / C` for GPT-5 mini against `C`, averaged over 100 random train-test splits
+
+**Data**: Larger values of `C` select larger sample sizes `k_hat`, so this notebook uses synthetic answers with more samples per question, stored in `data/OpinionQA/synthetic_answers_dilation_ablation/clean/` (450 answers per question for `gpt-5-mini` and 1200 for `random`).
+
+**Output**:
+- Results (CSV): `data/OpinionQA/evaluation_results/dilation_ablation/ablation_C_{type}.csv`
+- Plots (PDF): `data/OpinionQA/evaluation_results/dilation_ablation/ablation_C_{type}.pdf`
+
+### `notebooks/multidim.ipynb`
+
+**Purpose**: Run the three-dimensional OpinionQA experiment with `multidim_evaluations()`, then plot the results and run the sharpness analysis with the functions in `evaluations.py`.
+
+**Output**: `data/OpinionQA/evaluation_results_multidim/` (see `src/multidim_evaluations.py`). Execution time is about 2 minutes.
+
+### `notebooks/ordering.ipynb`
+
+**Purpose**: Run the ordering sensitivity experiment for GPT-4o on OpinionQA with 100 random permutations of the synthetic answers, plot the results, and check that the vectorized implementation matches `multiple_split_run()`.
+
+**Output**: `data/OpinionQA/evaluation_results_ordering/` (see `src/ordering_sensitivity.py`). Execution time is about 10 seconds, plus about 2 minutes for the check.
 
 ## License
 

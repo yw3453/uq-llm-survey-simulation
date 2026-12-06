@@ -365,13 +365,14 @@ def G(
             - miscoverage_rate (float): Proportion of questions with miscoverage.
                 Range: [0, 1]. Lower values indicate better coverage.
                 Formula: (number of questions with miscoverage) / (total number of questions)
-            - synth_CI_widths (list): List of synthetic CI half-widths for each question.
-                Length equals len(indices). Each element is (upper - lower) / 2.
+            - synth_CI_widths (list): List of synthetic CI widths for each question.
+                Length equals len(indices). Each element is upper - lower, after clipping
+                the interval to full_param_CI.
                 Used for analyzing the precision of synthetic CIs.
     
     Note:
         - Miscoverage rate = 1 - coverage rate
-        - Synthetic CI half-widths are computed as half-widths (radius) of the intervals
+        - Synthetic CI widths are computed after clipping the intervals to the parameter space
     """
     # ========================================================================
     # INITIALIZE VARIABLES
@@ -381,7 +382,7 @@ def G(
     if m == 0:
         raise ValueError("indices list cannot be empty. At least one question must be provided for evaluation.")
     coverage = 0  # Counter for questions with successful coverage
-    synth_CI_widths = []  # List to store CI half-widths for each question
+    synth_CI_widths = []  # List to store CI widths for each question
     
     # ========================================================================
     # EVALUATE COVERAGE FOR EACH QUESTION
@@ -423,11 +424,12 @@ def G(
                 coverage += 1
         
         # ====================================================================
-        # STORE SYNTHETIC CI HALF-WIDTH
+        # STORE SYNTHETIC CI WIDTH (AFTER CLIPPING TO PARAMETER SPACE)
         # ====================================================================
-        # Compute half-width (radius) of synthetic CI
-        # Half-width = (upper_bound - lower_bound) / 2
-        synth_CI_widths.append((synth_CI[2] - synth_CI[1]) / 2)
+        # Clip synthetic CI to the valid parameter space before computing width
+        clipped_lower = max(synth_CI[1], full_param_CI[0])
+        clipped_upper = min(synth_CI[2], full_param_CI[1])
+        synth_CI_widths.append(clipped_upper - clipped_lower)
     
     # ========================================================================
     # COMPUTE MISCOVERAGE RATE
@@ -570,12 +572,12 @@ def one_split_run(
         dict: A dictionary with the following keys:
             - 'k_hat_train' (int): Optimal k found on training set.
                 Largest k where train miscoverage rate <= threshold.
-            - 'synth_CI_widths' (np.ndarray): Array of mean synthetic CI half-widths for each k.
-                Length: k_max. Element i is the mean CI half-width when using k=i+1.
+            - 'synth_CI_widths' (np.ndarray): Array of mean synthetic CI widths for each k.
+                Length: k_max. Element i is the mean CI width when using k=i+1.
             - 'k_hat_test' (int): Optimal k found on test set (for comparison).
                 Largest k where test miscoverage rate <= threshold.
             - 'test_G' (float): Test miscoverage rate when using k_hat_train.
-            - 'test_synth_CI_widths' (list): List of test synthetic CI half-widths.
+            - 'test_synth_CI_widths' (list): List of test synthetic CI widths.
                 Length equals number of test questions.
             - 'Gks_train' (list): List of train miscoverage rates for each k (k=1 to k_max).
                 If k > len(synthetic_answers[i]) for any question, uses all available answers and the actual sample size in calculations,
@@ -623,23 +625,23 @@ def one_split_run(
     # ========================================================================
     # EVALUATE MISCOVERAGE RATES FOR DIFFERENT K VALUES
     # ========================================================================
-    # Initialize arrays to store miscoverage rates and CI half-widths
+    # Initialize arrays to store miscoverage rates and CI widths
     Gks_train = np.zeros(len(ks))  # Train miscoverage rates for each k
     Gks_test = np.zeros(len(ks))   # Test miscoverage rates for each k
-    synth_CI_widths = np.zeros(len(ks))  # Mean synthetic CI half-widths for each k
+    synth_CI_widths = np.zeros(len(ks))  # Mean synthetic CI widths for each k
     
     # Evaluate miscoverage rate for each k value
     for i in range(len(ks)):
         k = ks[i]
-        # Compute train miscoverage rate and CI half-widths
-        # G() returns (miscoverage_rate, list_of_CI_half_widths_per_question)
+        # Compute train miscoverage rate and CI widths
+        # G() returns (miscoverage_rate, list_of_CI_widths_per_question)
         Gks_train[i], widths_list_train = G(
             real_CIs, synthetic_answers, train_questions, k, alpha, C, type, 
             k_min, full_param_CI, CI_type, synthetic_stats=synthetic_stats
         )
-        # Store mean CI half-width across train questions for this k
+        # Store mean CI width across train questions for this k
         synth_CI_widths[i] = np.mean(widths_list_train)
-        # Compute test miscoverage rate (CI half-widths not needed for test set here)
+        # Compute test miscoverage rate (CI widths not needed for test set here)
         Gks_test[i], _ = G(
             real_CIs, synthetic_answers, test_questions, k, alpha, C, type, 
             k_min, full_param_CI, CI_type, synthetic_stats=synthetic_stats
@@ -685,8 +687,10 @@ def one_split_run(
         print(f'threshold: {threshold}')
         print(f'k_hat_train: {k_hat_train}')
         print(f'k_hat_test: {k_hat_test}')
-        print(f'synthetic CI half-width: mean {np.mean(synth_CI_widths)}, std {np.std(synth_CI_widths)}')
-        print(f'test synthetic CI half-width: mean {np.mean(test_synth_CI_widths)}, std {np.std(test_synth_CI_widths)}')
+        if k_hat_train == ks[-1]:
+            print(f'Warning: k_hat_train reached the maximum budget k_max={ks[-1]}. Consider increasing k_max.')
+        print(f'synthetic CI width: mean {np.mean(synth_CI_widths)}, std {np.std(synth_CI_widths)}')
+        print(f'test synthetic CI width: mean {np.mean(test_synth_CI_widths)}, std {np.std(test_synth_CI_widths)}')
         print(f'test miscoverage rate: {test_G}')
     
     result = {
@@ -722,7 +726,7 @@ def multiple_split_run(
     Perform multiple train-test splits and compute statistics of evaluation metrics.
     
     Runs one_split_run multiple times with different random seeds to assess variability.
-    Computes mean and standard deviation of k_hat, synthetic CI half-widths, and test
+    Computes mean and standard deviation of k_hat, synthetic CI widths, and test
     miscoverage rates across multiple splits.
     
     Args:
@@ -764,10 +768,10 @@ def multiple_split_run(
             If report=True: Returns (results, df_report) where:
                 - results (pd.DataFrame): DataFrame with one row per split, columns:
                     - 'k_hat_train': Optimal k on training set
-                    - 'synth_CI_widths_mean': Mean synthetic CI half-width across k values
+                    - 'synth_CI_widths_mean': Mean synthetic CI width across k values
                     - 'k_hat_test': Optimal k on test set
                     - 'test_miscov_rate': Test miscoverage rate
-                    - 'test_synth_CI_widths_mean': Mean test synthetic CI half-width
+                    - 'test_synth_CI_widths_mean': Mean test synthetic CI width
                 - df_report (pd.DataFrame): Summary statistics (mean and std) for each metric
             If report=False: Returns only results DataFrame
     
@@ -813,14 +817,21 @@ def multiple_split_run(
         # Store results for this split
         results.loc[i] = [
             result['k_hat_train'],
-            np.mean(result['synth_CI_widths']),  # Mean CI half-width across all k values, not very useful
+            np.mean(result['synth_CI_widths']),  # Mean CI width across all k values, not very useful
             result['k_hat_test'],
             result['test_G'],
-            np.mean(result['test_synth_CI_widths']),  # Mean test CI half-width
+            np.mean(result['test_synth_CI_widths']),  # Mean test CI width
             result['Gks_train'],
             result['Gks_test']
         ]
     
+    # ========================================================================
+    # WARN IF K_HAT HITS THE MAXIMUM BUDGET
+    # ========================================================================
+    num_hits_kmax = (results['k_hat_train'] == k_max).sum()
+    if num_hits_kmax > 0:
+        print(f'Warning: k_hat_train reached the maximum budget k_max={k_max} in {num_hits_kmax}/{num_splits} splits. Consider increasing k_max.')
+
     # ========================================================================
     # COMPUTE STATISTICS (IF REQUESTED)
     # ========================================================================
@@ -1035,7 +1046,9 @@ def plot_reports(
     save_info: dict = {
         'dataset_name': 'EEDI',
         'save_folder_name': 'evaluation_results'
-    }
+    },
+    baseline_model: str | None = 'random',
+    show_baseline: bool = True
 ) -> None:
     """
     Plot evaluation metrics across different alpha values for multiple models.
@@ -1058,7 +1071,7 @@ def plot_reports(
         metric (str, optional): Metric to plot. Defaults to 'test_miscov_rate'.
             Options:
             - 'kappa_hat': Optimal k value (train k_hat / C)
-            - 'synth_CI_width': Test synthetic CI half-width (mean half-width)
+            - 'synth_CI_width': Test synthetic CI width (mean width)
             - 'test_miscov_rate': Test miscoverage rate (scaled by multiplier)
         type (str, optional): Coverage type ('general' or 'simple').
             Defaults to 'general'. Must match the type of reports_all.
@@ -1070,6 +1083,10 @@ def plot_reports(
             - 'save_folder_name': Name of the folder to save the plot.
             Defaults to {'dataset_name': 'EEDI', 'save_folder_name': 'evaluation_results'}.
             The plot will be saved to ../data/{save_info['dataset_name']}/{save_info['save_folder_name']}/{type}/{metric}.pdf.
+        baseline_model (str or None, optional): Baseline model excluded from the plotted models.
+            Defaults to 'random'. If present in reports_all, its kappa_hat at the smallest alpha is
+            drawn as a dashed reference line in the kappa_hat bar plot. If None, all models are plotted.
+        show_baseline (bool, optional): Whether to draw the baseline reference line. Defaults to True.
     
     Returns:
         None: Creates and displays a matplotlib plot and saves it to the specified folder.
@@ -1122,7 +1139,7 @@ def plot_reports(
             # Standard error = std / sqrt(n), error bar = 1.96 * SE
             errs = np.array([1.96 / np.sqrt(num_splits) * reports[i].loc['k_hat_train', 'std'] for i in range(len(reports))]) / C
         elif metric == 'synth_CI_width':
-            # Extract test synthetic CI half-width (index 'test_synth_CI_widths_mean')
+            # Extract test synthetic CI width (index 'test_synth_CI_widths_mean')
             means = np.array([reports[i].loc['test_synth_CI_widths_mean', 'mean'] for i in range(len(reports))])
             errs = np.array([1.96 / np.sqrt(num_splits) * reports[i].loc['test_synth_CI_widths_mean', 'std'] for i in range(len(reports))])
         elif metric == 'test_miscov_rate':
@@ -1132,21 +1149,24 @@ def plot_reports(
         means_all[key] = means
         errs_all[key] = errs
 
+    plot_keys = [key for key in reports_all.keys() if key != baseline_model]
+
     # ========================================================================
     # AN EXTRA BAR PLOT FOR KAPPA HAT AT THE SMALLEST ALPHA
     # ========================================================================
     if metric == 'kappa_hat':
         print('Creating an extra bar plot for kappa_hat at the smallest alpha...')
-        means = np.array([means_all[key][0] for key in reports_all.keys()])
-        errs = np.array([errs_all[key][0] for key in reports_all.keys()])
-        labels = [LLM_PLOT_INFO[key]['label'] for key in reports_all.keys()]
-        colors = [LLM_PLOT_INFO[key]['color'] for key in reports_all.keys()]
+        means = np.array([means_all[key][0] for key in plot_keys])
+        errs = np.array([errs_all[key][0] for key in plot_keys])
+        labels = [LLM_PLOT_INFO[key]['label'] for key in plot_keys]
+        colors = [LLM_PLOT_INFO[key]['color'] for key in plot_keys]
         
         plt.figure(figsize=(6, 6))
         x_pos = np.arange(len(labels))
         bars = plt.bar(x_pos, means, yerr=errs, capsize=3, color=colors, alpha=1, linewidth=0.4, error_kw={'elinewidth': 0.75})
         xmin, xmax = plt.xlim()
-        plt.hlines(y=means_all['random'][0], xmin=xmin, xmax=bars[-1].get_x() + bars[-1].get_width()/2, linestyles='--', linewidth=1, color='gray', zorder=0)
+        if show_baseline and baseline_model in means_all:
+            plt.hlines(y=means_all[baseline_model][0], xmin=xmin, xmax=bars[-1].get_x() + bars[-1].get_width()/2, linestyles='--', linewidth=1, color='gray', zorder=0)
         plt.xlim(xmin, xmax)
         # plt.xlabel('Model', fontsize=16)
         # plt.ylabel(r'$\hat{\kappa}$', fontsize=18)
@@ -1166,7 +1186,7 @@ def plot_reports(
     plt.figure(figsize=(6, 6))
     # Plot error bars for each model
     if metric != 'test_miscov_rate':
-        for key in reports_all.keys():
+        for key in plot_keys:
             means = means_all[key]
             errs = errs_all[key]
             plt.errorbar(alphas, means, errs, capsize=3, markersize=5, linestyle='-',
@@ -1180,7 +1200,7 @@ def plot_reports(
         plt.legend(framealpha=0.3, loc='center left', bbox_to_anchor=(1.02, 0.5))
     elif metric == 'test_miscov_rate':
         # Horizontal errorbar plot: models on y-axis, alpha values on x-axis
-        model_keys = list(reports_all.keys())
+        model_keys = plot_keys
         y_positions = np.arange(len(model_keys))
         model_labels = [LLM_PLOT_INFO[key]['label'] for key in model_keys]
         model_colors = [LLM_PLOT_INFO[key]['color'] for key in model_keys]
@@ -1221,7 +1241,7 @@ def plot_reports(
     save_dir = os.path.join('..', 'data', save_info['dataset_name'], save_info['save_folder_name'], type)
     if not os.path.exists(save_dir):
         os.makedirs(save_dir)
-    metric_name_map = {'test_miscov_rate': 'miscoverage', 'kappa_hat': 'kappa_all', 'synth_CI_width': 'halfwidth'}
+    metric_name_map = {'test_miscov_rate': 'miscoverage', 'kappa_hat': 'kappa_all', 'synth_CI_width': 'width'}
     plt.savefig(os.path.join(save_dir, f'{type}_{metric_name_map[metric]}.pdf'), bbox_inches='tight')
     plt.show()
 
@@ -1309,7 +1329,7 @@ def table_reports(
             means = np.array([reports[i].loc['k_hat_train', 'mean'] for i in range(len(reports))]) / C
             errs = np.array([1.96 / np.sqrt(num_splits) * reports[i].loc['k_hat_train', 'std'] for i in range(len(reports))]) / C
         elif metric == 'synth_CI_width':
-            # Extract test synthetic CI half-width
+            # Extract test synthetic CI width
             means = np.array([reports[i].loc['test_synth_CI_widths_mean', 'mean'] for i in range(len(reports))])
             errs = np.array([1.96 / np.sqrt(num_splits) * reports[i].loc['test_synth_CI_widths_mean', 'std'] for i in range(len(reports))])
         elif metric == 'test_miscov_rate':
@@ -1330,7 +1350,7 @@ def table_reports(
     save_dir = os.path.join('..', 'data', save_info['dataset_name'], save_info['save_folder_name'], type)
     if not os.path.exists(save_dir):
         os.makedirs(save_dir)
-    metric_name_map = {'test_miscov_rate': 'miscoverage', 'kappa_hat': 'kappa_all', 'synth_CI_width': 'halfwidth'}
+    metric_name_map = {'test_miscov_rate': 'miscoverage', 'kappa_hat': 'kappa_all', 'synth_CI_width': 'width'}
     table.to_csv(os.path.join(save_dir, f'{type}_{metric_name_map[metric]}.csv'))
 
     # print table
@@ -1510,7 +1530,8 @@ def evaluations(
     for model in models:
         # Find intersection: only keep keys that exist in both real answers and this model's synthetic answers
         keys_to_use = keys_to_use.intersection(set(synthetic_answers_all[model].keys()))
-    questions_id = list(keys_to_use)
+    # Sorted so that the train-test splits do not depend on Python's per-process string hashing
+    questions_id = sorted(keys_to_use)
     
     # ========================================================================
     # VALIDATE THAT WE HAVE QUESTIONS TO EVALUATE
@@ -1570,6 +1591,8 @@ def plot_from_saved_evaluations(
     gamma: float = 0.5,
     C: float = 3,
     types: list | tuple | str = ('general', 'simple'),
+    baseline_model: str | None = 'random',
+    show_baseline: bool = True,
 ) -> None:
     """
     Generate plots and tables from saved evaluation results.
@@ -1606,6 +1629,10 @@ def plot_from_saved_evaluations(
             Defaults to 3.
             Must match the C used when calling evaluations().
             Used to scale kappa_hat values (kappa_hat = k_hat / C).
+        baseline_model (str or None, optional): Baseline model excluded from the plots (but kept in
+            the tables). Defaults to 'random'. See plot_reports for details.
+        show_baseline (bool, optional): Whether to draw the baseline's kappa_hat as a dashed reference
+            line in the kappa_hat bar plot. Defaults to True.
     
     Returns:
         None: Plots are saved as PDF files and tables are saved as CSV files
@@ -1624,7 +1651,7 @@ def plot_from_saved_evaluations(
         - The parameters (num_splits, alphas, gamma, C) must match those used in evaluations().
         - Generated metrics:
             - 'kappa_hat': Optimal k value divided by C (kappa_hat = k_hat / C)
-            - 'synth_CI_width': Mean half-width of test synthetic confidence intervals
+            - 'synth_CI_width': Mean width of test synthetic confidence intervals
             - 'test_miscov_rate': Test miscoverage rate (scaled by multiplier)
         - Coverage types:
             - 'general': Tests if real CI is contained within synthetic CI
@@ -1658,13 +1685,13 @@ def plot_from_saved_evaluations(
         print('--------------------------------')
 
         print('-----kappa_hat (plot)-----')
-        plot_reports(reports_all, num_splits, alphas, gamma, C, metric='kappa_hat', type=method_type, save_info=save_info)
+        plot_reports(reports_all, num_splits, alphas, gamma, C, metric='kappa_hat', type=method_type, save_info=save_info, baseline_model=baseline_model, show_baseline=show_baseline)
 
         print('-----test_miscov_rate (plot)-----')
-        plot_reports(reports_all, num_splits, alphas, gamma, C, metric='test_miscov_rate', type=method_type, save_info=save_info)
+        plot_reports(reports_all, num_splits, alphas, gamma, C, metric='test_miscov_rate', type=method_type, save_info=save_info, baseline_model=baseline_model, show_baseline=show_baseline)
 
         print('-----synth_CI_width (plot)-----')
-        plot_reports(reports_all, num_splits, alphas, gamma, C, metric='synth_CI_width', type=method_type, save_info=save_info)
+        plot_reports(reports_all, num_splits, alphas, gamma, C, metric='synth_CI_width', type=method_type, save_info=save_info, baseline_model=baseline_model, show_baseline=show_baseline)
 
         print('-----kappa_hat (table)-----')
         table_reports(reports_all, num_splits, alphas, gamma, C, metric='kappa_hat', type=method_type, save_info=save_info)
@@ -1765,7 +1792,9 @@ def sharpness_analysis(dataset_name: str = 'EEDI',
             bin_edges = np.arange(0, max_error + 0.1, 0.05)
             counts, bin_edges, _ = plt.hist(rel_errors, bins=bin_edges, color='#4B67B3', edgecolor='black', alpha=0.8)
             # Set ticks at bin edges (0, 0.05, 0.1, etc.) for cleaner labels
-            tick_positions = np.arange(0, max_error + 0.1, 0.1)
+            # Coarser ticks for long-tailed errors so that labels do not overlap
+            tick_step = 0.1 if max_error <= 1.5 else 0.25
+            tick_positions = np.arange(0, max_error + tick_step, tick_step)
             plt.xticks(tick_positions)
             plt.tight_layout()
             hist_path = os.path.join(type_dir, f'{coverage_type}_sharpness_histogram_{histogram_model}.pdf')
